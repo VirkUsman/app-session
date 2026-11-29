@@ -1,7 +1,5 @@
 # app-session
 
-_Built with AI assistance._
-
 Sessions for a native app: short access tokens, rotating refresh tokens,
 and what to do when one of them is stolen.
 
