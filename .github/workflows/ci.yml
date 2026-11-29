@@ -59,3 +59,8 @@ jobs:
             exit 1
           fi
           cp /tmp/postgres.ts.bak src/store/postgres.ts
+
+      - name: Benchmark runs
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/app_session_test
+        run: npm run bench

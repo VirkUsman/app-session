@@ -110,11 +110,20 @@ export class PostgresStore implements Store {
     now: Date,
     expiresAt: Date,
   ): Promise<boolean> {
+    // The old hash is recorded as used in the same statement. Done as a
+    // second call afterwards, a crash between the two left a rotated token
+    // that looked merely unknown, and a replay of it went unnoticed.
     const { rowCount } = await this.pool.query(
-      `UPDATE sessions
-          SET token_hash = $3, generation = generation + 1,
-              last_used_at = $4, expires_at = $5
-        WHERE id = $1 AND token_hash = $2 AND revoked_at IS NULL`,
+      `WITH moved AS (
+         UPDATE sessions
+            SET token_hash = $3, generation = generation + 1,
+                last_used_at = $4, expires_at = $5
+          WHERE id = $1 AND token_hash = $2 AND revoked_at IS NULL
+      RETURNING id
+       )
+       INSERT INTO used_token_hashes (token_hash, session_id, used_at)
+       SELECT $2, id, $4 FROM moved
+       ON CONFLICT (token_hash) DO NOTHING`,
       [sessionId, expectedHash, nextHash, now, expiresAt],
     );
     return (rowCount ?? 0) > 0;

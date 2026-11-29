@@ -123,12 +123,18 @@ access token forgeable.
 the first reason wins. "Why am I signed out" is a support question that
 should have an answer.
 
-## Running the tests
+## Setup, tests, benchmarks
 
-    npm test                      48 cases
-    DATABASE_URL=... npm test     adds the Postgres half
+    npm ci
+    npm test                                   36 tests, no database
+    DATABASE_URL=postgres://... npm test       57 tests, adds the Postgres half
+    DATABASE_URL=postgres://... npm run bench
 
-`npm test` typechecks first, then compiles, then runs. Node's
+    docker compose run --rm test               whole suite against a throwaway Postgres 16
+
+`npm test` typechecks first, then compiles, then runs with
+`--test-concurrency=1`, because the Postgres suites truncate the same tables
+and node runs test files in parallel by default. Node's
 `--experimental-strip-types` cannot run this code, because stripping types
 does not handle constructor parameter properties, so the build is a real
 `tsc` build rather than a trick.
@@ -136,6 +142,48 @@ does not handle constructor parameter properties, so the build is a real
 Both stores are held to one conformance suite, because the memory store is
 what the service tests run against and Postgres is what production runs on,
 so anything they disagree about appears for the first time in production.
+
+`test/integration.test.ts` runs the whole service over real Postgres: ten
+rotations in a row with reuse detection on each old token, 25 rounds of two
+simultaneous refreshes with one token, 50 users refreshing at once, and a
+check that no raw token is in either table.
+
+## A bug the integration tests found
+
+`refresh` rotated the token and then, in a second call, recorded the old
+hash as used. Between the two, a replay of the old token found nothing and was
+answered `unknown_token`, which does not revoke the family, and a crash in that
+gap lost the record for good. Two simultaneous refreshes with one token hit it
+on the first run of the new race test. `rotate` now records the old hash in the
+same statement in Postgres (a CTE around the `UPDATE`) and in the same
+synchronous step in the memory store. The separate `recordUsedHash` call stays
+and is a harmless no-op. With the old code the race test and two store
+contract tests fail; with the fix all 57 pass.
+
+## Measured results
+
+`npm run bench`, Node 24.14, Apple M1 Max, Postgres 16 in a Docker container on
+Colima (so every query crosses the VM boundary), pool of 20, one run. Refresh
+latencies are per call to `SessionService.refresh`, which is one read, one
+conditional write and one insert.
+
+| CPU only | throughput | cost |
+|---|---|---|
+| signAccess (HMAC-SHA256) | 383,661 ops/s | 2.61 us |
+| verifyAccess | 345,354 ops/s | 2.90 us |
+| new refresh token + SHA-256 | 474,859 ops/s | 2.11 us |
+
+| refresh path | throughput | p50 ms | p95 ms | p99 ms |
+|---|---|---|---|---|
+| memory store, 1 concurrent | 115,225/s | 0.01 | 0.01 | 0.03 |
+| Postgres, 1 concurrent | 468/s | 1.82 | 4.06 | 8.68 |
+| Postgres, 16 concurrent | 3,644/s | 3.71 | 9.00 | 12.88 |
+| Postgres, 64 concurrent | 4,706/s | 12.85 | 18.14 | 24.53 |
+
+Token work is a few microseconds and is never the cost. A refresh is the
+database round trips, and throughput flattens at the pool size of 20. The
+numbers are from a laptop with Postgres in a VM, so read them as relative
+(memory against database, 1 against 64 callers), not as a capacity figure.
 
 ## Out of scope
 

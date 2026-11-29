@@ -43,6 +43,7 @@ export class MemoryStore implements Store {
     s.lastUsedAt = now;
     s.expiresAt = expiresAt;
     this.byHash.set(nextHash, sessionId);
+    this.usedHashes.set(expectedHash, { sessionId, at: now });
     return true;
   }
 

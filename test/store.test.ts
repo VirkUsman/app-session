@@ -168,6 +168,26 @@ function contract(name: string, make: () => Promise<Store>, reset: () => Promise
       assert.equal(await store.sessionIdForUsedHash("never-used"), null);
     });
 
+    it("records the old hash as used by rotate itself, not by a second call", async () => {
+      const store = await make();
+      await reset();
+      const s = session();
+      await store.create(s);
+      assert.equal(await store.rotate(s.id, s.tokenHash, "next-hash", now, later), true);
+      // No recordUsedHash call. A crash between the two used to leave the
+      // rotated token looking merely unknown, so a replay went unnoticed.
+      assert.equal(await store.sessionIdForUsedHash(s.tokenHash), s.id);
+    });
+
+    it("does not record a used hash when rotate refuses", async () => {
+      const store = await make();
+      await reset();
+      const s = session();
+      await store.create(s);
+      assert.equal(await store.rotate(s.id, "not-the-hash", "next-hash", now, later), false);
+      assert.equal(await store.sessionIdForUsedHash("not-the-hash"), null);
+    });
+
     it("sweeps expired sessions and leaves live ones", async () => {
       const store = await make();
       await reset();
